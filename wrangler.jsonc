@@ -1,0 +1,6 @@
+{
+  "name": "silai-register",
+  "compatibility_date": "2026-12-01",
+  // Publish only the website folder, served at the root address.
+  "assets": { "directory": "./darzi" }
+}
