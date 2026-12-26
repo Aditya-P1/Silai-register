@@ -206,7 +206,19 @@ async function hydrate() {
 }
 
 /* ---------- views ---------- */
-const head = (title, back) => `<header>${back ? `<button class="round" data-act="back" aria-label="${t('वापस', 'Back')}">←</button>` : ''}<h1>${title}</h1><a class="round" href="#setup" aria-label="${t('सेटिंग', 'Settings')}">⚙️</a></header>`;
+const svg = d => `<svg viewBox="0 0 24 24" aria-hidden="true">${d}</svg>`;
+const ICON = {
+  back: svg('<path d="M19 12H5M11 6l-6 6 6 6"/>'),
+  gear: svg('<path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/>'),
+  phone: svg('<path d="M5 4h4l2 5-3 2a12 12 0 0 0 5 5l2-3 5 2v4a2 2 0 0 1-2 2A16 16 0 0 1 3 6a2 2 0 0 1 2-2z"/>'),
+  check: svg('<path d="M5 13l4 4L19 7"/>'),
+  plus: svg('<path d="M12 5v14M5 12h14"/>'),
+  play: svg('<path class="fill" d="M8 5l12 7-12 7z"/>'),
+  pause: svg('<path class="fill" d="M7 5h4v14H7zM13 5h4v14h-4z"/>')
+};
+const backBtn = () => `<button class="round" data-act="back" aria-label="${t('वापस', 'Back')}">${ICON.back}</button>`;
+const gearBtn = () => `<a class="round" href="#setup" aria-label="${t('सेटिंग', 'Settings')}">${ICON.gear}</a>`;
+const head = (title, back, sub) => `<header>${back ? backBtn() : ''}<div class="htext"><h1>${title}</h1>${sub ? `<p>${sub}</p>` : ''}</div>${gearBtn()}</header>`;
 const callBtn = (phone, label) => (tel(phone) ? `<a class="big call" href="tel:${esc(tel(phone))}">📞 ${label || t('फ़ोन करें', 'Call')} <span>${esc(phone)}</span></a>` : '');
 const itemsText = o => o.items.map(i => (i.qty > 1 ? i.qty + ' ' : '') + gName(i.type)).join(', ');
 
@@ -225,51 +237,72 @@ function tone(o) {
   const n = daysTo(o.due);
   return n < 0 ? 'late' : n <= 1 ? 'soon' : '';
 }
-const card = o => `<article class="card ${tone(o)}${route() === 'order-' + o.id ? ' on' : ''}">
-  <a href="#order-${o.id}"><strong>#${o.no} ${esc(o.name)}</strong><span>${esc(itemsText(o))}</span><em>${dueText(o)}</em></a>
-  ${tone(o) === 'ready' && tel(o.phone) ? `<a class="round call" href="tel:${esc(tel(o.phone))}" aria-label="${t('फ़ोन करें', 'Call')}">📞</a>` : ''}
-  ${o.deliveredAt ? `<button class="round" data-act="del-order" data-id="${o.id}" aria-label="${t('मिटाएँ', 'Delete')}">🗑️</button>` : ''}
-</article>`;
+const dayPart = (s, opt) => new Date(s + 'T00:00').toLocaleDateString(lang === 'en' ? 'en-IN' : 'hi-IN', opt);
+const whenText = o => {
+  const n = daysTo(o.due);
+  return n < 0 ? t(`${-n} दिन देर`, `${-n} days late`) : n === 0 ? t('आज देना है', 'Due today') : n === 1 ? t('कल देना है', 'Due tomorrow') : niceDate(o.due);
+};
+function card(o) {
+  const k = tone(o), n = daysTo(o.due);
+  const tile = k === 'ready' || k === 'done' ? ICON.check
+    : `<strong>${dayPart(o.due, { day: 'numeric' })}</strong><small>${n === 0 ? t('आज', 'Today') : n === 1 ? t('कल', 'Tmrw') : dayPart(o.due, { month: 'short' })}</small>`;
+  const sub = k === 'done' ? dueText(o) : `${esc(itemsText(o))} · ${k === 'late' ? whenText(o) : tr(STATUS[stage(o)])}`;
+  const side = k === 'ready' && tel(o.phone) ? `<a class="pill call" href="tel:${esc(tel(o.phone))}">${t('फ़ोन', 'Call')}</a>`
+    : k === 'done' ? `<button class="pill" data-act="del-order" data-id="${o.id}">${t('मिटाएँ', 'Delete')}</button>`
+    : `<span class="no">#${o.no}</span>`;
+  return `<article class="card ${k}${route() === 'order-' + o.id ? ' on' : ''}">
+    <a href="#order-${o.id}"><span class="tile">${tile}</span><span class="who"><strong>${esc(o.name)}</strong><span>${sub}</span></span></a>${side}</article>`;
+}
 
+const sorted = () => orders().sort((a, b) => a.due.localeCompare(b.due) || a.no - b.no);
 function orderList() {
-  const all = orders().sort((a, b) => a.due.localeCompare(b.due) || a.no - b.no);
-  const open = all.filter(o => !o.deliveredAt && stage(o) < 2);
-  const groups = [
-    [t('देर हो गई', 'Late'), open.filter(o => daysTo(o.due) < 0)],
-    [t('आज देना है', 'Due today'), open.filter(o => daysTo(o.due) === 0)],
-    [t('कल', 'Tomorrow'), open.filter(o => daysTo(o.due) === 1)],
-    [t('इस हफ्ते', 'This week'), open.filter(o => daysTo(o.due) > 1 && daysTo(o.due) <= 7)],
-    [t('बाद में', 'Later'), open.filter(o => daysTo(o.due) > 7)],
-    [t('तैयार है — फ़ोन करें', 'Ready: call her'), all.filter(o => !o.deliveredAt && stage(o) === 2)],
-    [t('दे दिया', 'Delivered'), all.filter(o => o.deliveredAt)]
-  ].filter(g => g[1].length);
-  return groups.map(g => `<section><h2>${g[0]} <b>${g[1].length}</b></h2><div class="cards">${g[1].map(card).join('')}</div></section>`).join('');
+  const all = sorted(), open = all.filter(o => !o.deliveredAt), done = all.filter(o => o.deliveredAt);
+  const active = [...open.filter(o => stage(o) < 2), ...open.filter(o => stage(o) === 2)];
+  return `<div class="cards">${active.map(card).join('')}</div>` +
+    (done.length ? `<h2>${t('दे दिया', 'Delivered')}</h2><div class="cards">${done.map(card).join('')}</div>` : '');
 }
 function homeView() {
-  const list = orderList();
-  return head(t('आज का काम', 'My work')) +
-    (newDraft && (newDraft.order.name || newDraft.order.items.length) ? `<a class="notice" href="#new">✏️ ${t('एक ऑर्डर अधूरा है — पूरा करें', 'One order is unfinished. Finish it')}</a>` : '') +
-    (list || `<p class="empty">${t('अभी कोई ऑर्डर नहीं है।<br>नीचे <b>➕ नया ऑर्डर</b> दबाएँ।', 'No orders yet.<br>Press <b>➕ New order</b> below.')}</p>`);
+  const open = orders().filter(o => !o.deliveredAt), work = open.filter(o => stage(o) < 2);
+  const stat = (cls, n, label) => `<div class="stat ${cls}"><strong>${n}</strong><span>${label}</span></div>`;
+  return `<div class="hero"><header><div class="htext"><p>${new Date().toLocaleDateString(lang === 'en' ? 'en-IN' : 'hi-IN', { weekday: 'long', day: 'numeric', month: 'long' })}</p><h1>${t('आज का काम', 'My work')}</h1></div>${gearBtn()}</header>
+    <div class="stats">${stat('late', work.filter(o => daysTo(o.due) < 0).length, t('देर', 'Late'))}${stat('soon', work.filter(o => [0, 1].includes(daysTo(o.due))).length, t('आज / कल', 'Today / tmrw'))}${stat('ready', open.filter(o => stage(o) === 2).length, t('तैयार', 'Ready'))}</div></div>` +
+    (newDraft && (newDraft.order.name || newDraft.order.items.length) ? `<a class="notice" href="#new">${t('एक ऑर्डर अधूरा है — पूरा करें', 'One order is unfinished. Finish it')}</a>` : '') +
+    (orders().length ? orderList() : `<p class="empty">${t('अभी कोई ऑर्डर नहीं है।<br>नीचे <b>+</b> दबाकर नया ऑर्डर लिखें।', 'No orders yet.<br>Press <b>+</b> below to add one.')}</p>`);
 }
 
-const statusButtons = (o, it, i) => `<div class="status">${STATUS.map((s, n) => `<button data-act="status" data-i="${i}" data-n="${n}" aria-pressed="${it.status === n}">${tr(s)}</button>`).join('')}</div>`;
-const voiceList = (voice, edit) => voice.map(v => `<div class="voice"><audio controls data-file="${v.id}"></audio>${edit ? `<button class="round" data-act="del-voice" data-id="${v.id}" aria-label="${t('आवाज़ मिटाएँ', 'Delete audio')}">🗑️</button>` : ''}</div>`).join('');
-const photoList = (photos, edit) => `<div class="photos">${photos.map(id => `<figure><img data-file="${id}" alt="${t('कपड़े की फोटो', 'Cloth photo')}">${edit ? `<button class="round" data-act="del-photo" data-id="${id}" aria-label="${t('फोटो मिटाएँ', 'Delete photo')}">🗑️</button>` : ''}</figure>`).join('')}</div>`;
+const SHORT = [['कटाई', 'Cut'], ['सिलाई', 'Stitch'], ['तैयार', 'Ready'], ['दे दिया', 'Delivered']];
+const stageBar = (it, i) => `<div class="stages">${SHORT.map((s, n) => `<button data-act="status" data-i="${i}" data-n="${n}" class="${n <= it.status ? 'on' : ''}" aria-pressed="${it.status === n}"><i></i>${tr(s)}</button>`).join('')}</div>`;
+const clock = s => Math.floor(s / 60) + ':' + String(Math.floor(s % 60)).padStart(2, '0');
+const wave = id => Array.from({ length: 28 }, (_, i) => `<i style="height:${25 + (id.charCodeAt(i % id.length) * (i + 3)) % 75}%"></i>`).join('');
+const voiceList = (voice, edit) => voice.map(v => `<div class="voice">
+  <button class="play" data-act="play" aria-label="${t('आवाज़ सुनें', 'Play audio')}">${ICON.play}</button>
+  <div class="track"><div class="wave" aria-hidden="true">${wave(v.id)}</div><small>${t('आवाज़', 'Voice')} <span class="len">${v.sec ? '· ' + clock(v.sec) : ''}</span></small></div>
+  <audio preload="metadata" data-file="${v.id}"></audio>
+  ${edit ? `<button class="pill" data-act="del-voice" data-id="${v.id}" aria-label="${t('आवाज़ मिटाएँ', 'Delete audio')}">✕</button>` : ''}</div>`).join('');
+const photoList = (photos, edit) => photos.length ? `<div class="photos">${photos.map(id => `<figure><img data-file="${id}" data-act="zoom" alt="${t('कपड़े की फोटो', 'Cloth photo')}">${edit ? `<button data-act="del-photo" data-id="${id}" aria-label="${t('फोटो मिटाएँ', 'Delete photo')}">✕</button>` : ''}</figure>`).join('')}</div>` : '';
+
+const Q = { 0.25: '¼', 0.5: '½', 0.75: '¾' };
+const showVal = v => {
+  const n = Number(v), w = Math.floor(n), q = Q[n - w];
+  return q ? (w || '') + q : String(v == null ? '' : v);
+};
+const measureRows = (type, vals) => `<dl>${G[type].f.split(' ').filter(f => vals[f]).map(f => `<div><dt>${tr(FIELDS[f])}</dt><dd>${esc(showVal(vals[f]))}</dd></div>`).join('')}</dl>`;
+const tags = opts => (opts.length ? `<p class="tags">${opts.map(k => `<span>${tr(OPTS[k])}</span>`).join('')}</p>` : '');
 
 function orderView(o) {
-  return head('#' + o.no + ' ' + esc(o.name), true) +
-    `<p class="due ${tone(o)}">${dueText(o)}<br><small>${t('देने की तारीख', 'Delivery date')}: ${niceDate(o.due)}</small></p>` +
-    callBtn(o.phone) +
-    o.items.map((it, i) => `<section class="box"><h3>${G[it.type].i} ${it.qty > 1 ? it.qty + ' × ' : ''}${gName(it.type)}</h3>
-      ${statusButtons(o, it, i)}
-      <dl>${G[it.type].f.split(' ').filter(f => it.vals[f]).map(f => `<div><dt>${tr(FIELDS[f])}</dt><dd>${esc(it.vals[f])}</dd></div>`).join('')}</dl>
-      <p class="tags">${it.opts.map(k => `<span>${tr(OPTS[k])}</span>`).join('')}</p></section>`).join('') +
-    (o.voice.length || o.note || o.photos.length ? `<section class="box"><h3>${t('ज़रूरी बात', 'Instructions')}</h3>${voiceList(o.voice)}${o.note ? `<p class="note">${esc(o.note)}</p>` : ''}${photoList(o.photos)}</section>` : '') +
-    `<section class="box"><h3>${t('पैसे', 'Money')}</h3><dl><div><dt>${t('कुल', 'Total')}</dt><dd>${money(o.price)}</dd></div><div><dt>${t('एडवांस', 'Advance')}</dt><dd>${money(o.adv)}</dd></div><div><dt>${t('बाकी', 'Balance')}</dt><dd>${money(balance(o))}</dd></div></dl>
-    ${balance(o) ? `<button class="big" data-act="paid">💰 ${t('पूरा पैसा मिल गया', 'Full money received')}</button>` : ''}</section>` +
-    (o.deliveredAt ? '' : `<button class="big primary" data-act="deliver">✅ ${t('पूरा ऑर्डर दे दिया', 'Whole order delivered')}</button>`) +
-    `<a class="big" href="#edit-${o.id}">✏️ ${t('बदलें', 'Edit')}</a>
-     <button class="big danger" data-act="del-order" data-id="${o.id}">🗑️ ${t('ऑर्डर मिटाएँ', 'Delete order')}</button>`;
+  const s = stage(o), many = o.items.length > 1;
+  const next = [t('सिलाई शुरू करें', 'Start stitching'), t('तैयार हो गया', 'Mark ready'), t('दे दिया', 'Delivered')][s];
+  return `<div class="order"><header class="bar">${backBtn()}<a class="pill" href="#edit-${o.id}">${t('बदलें', 'Edit')}</a></header>
+    <div class="title"><div class="htext"><h1>${esc(o.name)}</h1><p>${esc(itemsText(o))} · #${o.no} · <b class="${tone(o)}">${o.deliveredAt ? dueText(o) : whenText(o)}</b></p><p>${t('देने की तारीख', 'Delivery date')}: ${niceDate(o.due)}</p></div>
+    ${tel(o.phone) ? `<a class="round call" href="tel:${esc(tel(o.phone))}" aria-label="${t('फ़ोन करें', 'Call')} ${esc(o.phone)}">${ICON.phone}</a>` : ''}</div>` +
+    o.items.map((it, i) => (many ? `<h3>${it.qty > 1 ? it.qty + ' × ' : ''}${gName(it.type)}</h3>` : '') + stageBar(it, i)).join('') +
+    voiceList(o.voice) +
+    (o.photos.length || o.note ? `<div class="brief">${photoList(o.photos)}${o.note ? `<p class="note">${esc(o.note)}</p>` : ''}</div>` : '') +
+    `<div class="money"><div><span>${t('कुल', 'Total')}</span><strong>${money(o.price)}</strong></div><div><span>${t('एडवांस', 'Advance')}</span><strong>${money(o.adv)}</strong></div><div class="${balance(o) ? 'due' : ''}"><span>${t('बाकी', 'Balance')}</span><strong>${money(balance(o))}</strong></div></div>` +
+    (balance(o) ? `<button class="big" data-act="paid">${t('पूरा पैसा मिल गया', 'Full money received')}</button>` : '') +
+    o.items.filter(it => G[it.type].f.split(' ').some(f => it.vals[f]) || it.opts.length).map(it => `<section class="meas"><h3>${gName(it.type)} ${t('का नाप', 'measurements')}</h3>${measureRows(it.type, it.vals)}${tags(it.opts)}</section>`).join('') +
+    `<button class="link danger" data-act="del-order" data-id="${o.id}">${t('ऑर्डर मिटाएँ', 'Delete order')}</button>` +
+    (o.deliveredAt || !next ? '' : `<div class="cta"><button class="big primary" data-act="${s < 2 ? 'advance' : 'deliver'}">${next}</button></div>`) + `</div>`;
 }
 
 function matches(o) {
@@ -278,6 +311,39 @@ function matches(o) {
     .map(c => `<button class="big pick" data-act="pick" data-id="${c.id}">👤 ${esc(c.name)} <span>${esc(c.phone)}</span></button>`).join('');
 }
 const STEPS = [['ग्राहक', 'Customer'], ['कपड़े', 'Clothes'], ['नाप', 'Measure'], ['ज़रूरी बात', 'Notes'], ['तारीख', 'Date']];
+
+const fieldsOf = it => G[it.type].f.split(' ').filter(Boolean);
+const allFields = o => o.items.flatMap((it, i) => fieldsOf(it).map(f => ({ i, f })));
+// The measurement the keypad types into. "fresh" means the next digit replaces the old value.
+function activeField(d) {
+  const a = d.field, it = a && d.order.items[a.i];
+  if (!it || !fieldsOf(it).includes(a.f)) d.field = allFields(d.order).map(x => ({ ...x, fresh: true }))[0] || null;
+  return d.field;
+}
+const measureTitle = d => { const a = activeField(d); return gName(d.order.items[a ? a.i : 0].type) + ' ' + t('का नाप', 'measurements'); };
+const keypad = () => `<div class="keypad">${[1, 2, 3, '¼', 4, 5, 6, '½', 7, 8, 9, '¾'].map(k => typeof k === 'number'
+  ? `<button data-act="key" data-v="${k}">${k}</button>`
+  : `<button class="frac" data-act="frac" data-v="${{ '¼': 0.25, '½': 0.5, '¾': 0.75 }[k]}">${k}</button>`).join('')}
+  <button class="word" data-act="erase">${t('मिटाएँ', 'Erase')}</button><button data-act="key" data-v="0">0</button><button class="next" data-act="next-field">${t('अगला नाप', 'Next')}</button></div>`;
+function typeValue(change) {
+  const d = draft(), a = activeField(d);
+  if (!a) return;
+  const it = d.order.items[a.i], n = Number(it.vals[a.f]) || 0, whole = Math.floor(n);
+  it.vals[a.f] = change(a, whole, n - whole);
+  it.touched = it.edited = true;
+  $(`.mrow[data-i="${a.i}"][data-f="${a.f}"] b`).textContent = showVal(it.vals[a.f]);
+  keepDraft();
+}
+function selectField(i, f) {
+  const d = draft();
+  d.field = { i, f, fresh: true };
+  document.querySelectorAll('.mrow').forEach(b => {
+    const on = Number(b.dataset.i) === i && b.dataset.f === f;
+    b.setAttribute('aria-pressed', on);
+    if (on) b.scrollIntoView({ block: 'nearest' });
+  });
+  $('header h1').textContent = measureTitle(d);
+}
 
 function stepView(d) {
   const o = d.order;
@@ -291,13 +357,13 @@ function stepView(d) {
     return `<div class="garment ${it ? 'on' : ''}"><button data-act="qty" data-g="${k}" data-n="1"><span>${G[k].i}</span>${gName(k)}</button>
       ${it ? `<div class="qty"><button class="round" data-act="qty" data-g="${k}" data-n="-1" aria-label="${t('कम करें', 'Less')}">−</button><b>${it.qty}</b><button class="round" data-act="qty" data-g="${k}" data-n="1" aria-label="${t('और जोड़ें', 'More')}">+</button></div>` : ''}</div>`;
   }).join('')}</div>`;
-  if (d.step === 3) return o.items.map((it, i) => `<section class="box"><h3>${G[it.type].i} ${gName(it.type)}</h3>
-    ${it.copied ? `<p class="found">✅ ${t('पिछला नाप भरा है। जो बदला है, वही ठीक करें।', 'Last measurements filled in. Change only what differs.')}</p>` : ''}
-    <div class="measure">${G[it.type].f.split(' ').filter(Boolean).map(f => `<div class="m"><label for="m${i}-${f}">${tr(FIELDS[f])}</label><div>
-      <button data-act="nudge" data-i="${i}" data-f="${f}" data-n="-0.25" aria-label="−">−</button>
-      <input id="m${i}-${f}" data-i="${i}" data-f="${f}" inputmode="decimal" autocomplete="off" value="${esc(it.vals[f])}">
-      <button data-act="nudge" data-i="${i}" data-f="${f}" data-n="0.25" aria-label="+">+</button></div></div>`).join('')}</div>
-    <div class="chips">${G[it.type].o.split(' ').map(k => `<button data-act="opt" data-i="${i}" data-o="${k}" aria-pressed="${it.opts.includes(k)}">${tr(OPTS[k])}</button>`).join('')}</div></section>`).join('');
+  if (d.step === 3) {
+    const a = activeField(d);
+    return o.items.map((it, i) => `<section class="meas">${o.items.length > 1 ? `<h3>${gName(it.type)}</h3>` : ''}
+      ${it.copied ? `<p class="found">${t('पिछला नाप भरा है। जो बदला है, वही ठीक करें।', 'Last measurements filled in. Change only what differs.')}</p>` : ''}
+      ${fieldsOf(it).map(f => `<button class="mrow" data-act="field" data-i="${i}" data-f="${f}" aria-pressed="${!!a && a.i === i && a.f === f}"><span>${tr(FIELDS[f])}</span><b>${esc(showVal(it.vals[f]))}</b></button>`).join('')}
+      <div class="chips">${G[it.type].o.split(' ').map(k => `<button data-act="opt" data-i="${i}" data-o="${k}" aria-pressed="${it.opts.includes(k)}">${tr(OPTS[k])}</button>`).join('')}</div></section>`).join('');
+  }
   if (d.step === 4) return `
     ${recorder ? `<button class="big recording" data-act="rec-stop">⏹️ ${t('रोकें', 'Stop')} <span id="rectime">0:00</span></button>`
       : `<button class="big primary mic" data-act="rec-start">🎤 ${t('आवाज़ रिकॉर्ड करें', 'Record voice')}</button>`}
@@ -316,13 +382,15 @@ function stepView(d) {
 }
 function wizardView() {
   const d = draft(), isNew = route() === 'new';
-  return head(isNew ? t('नया ऑर्डर', 'New order') : t('ऑर्डर बदलें', 'Edit order'), true) +
+  const measuring = d.step === 3 && allFields(d.order).length;
+  return head(measuring ? measureTitle(d) : isNew ? t('नया ऑर्डर', 'New order') : t('ऑर्डर बदलें', 'Edit order'), true, d.order.name ? esc(d.order.name) : '') +
     `<nav class="steps">${STEPS.map((s, i) => `<button data-act="step" data-n="${i + 1}" ${d.step === i + 1 ? 'aria-current="step"' : ''}><b>${i + 1}</b>${tr(s)}</button>`).join('')}</nav>` +
     stepView(d) +
     `<div class="wizbtns">${d.step > 1 ? `<button class="big" data-act="step" data-n="${d.step - 1}">← ${t('पीछे', 'Back')}</button>` : ''}
      ${d.step < 5 ? `<button class="big primary" data-act="step" data-n="${d.step + 1}">${t('आगे', 'Next')} →</button>` : ''}
      ${d.step === 5 || !isNew ? `<button class="big save" data-act="save">✅ ${t('सेव करें', 'Save')}</button>` : ''}</div>` +
-    (isNew ? `<button class="link" data-act="discard">${t('यह ऑर्डर छोड़ दें', 'Discard this order')}</button>` : '');
+    (isNew ? `<button class="link" data-act="discard">${t('यह ऑर्डर छोड़ दें', 'Discard this order')}</button>` : '') +
+    (measuring ? keypad() : '');
 }
 
 const custRows = () => customers().filter(c => (c.name + ' ' + c.phone).toLowerCase().includes(search.toLowerCase()))
@@ -334,7 +402,7 @@ function customerView(c) {
   const mine = orders().filter(o => o.cid === c.id);
   return head(esc(c.name), true) + callBtn(c.phone) +
     `<button class="big primary" data-act="new-for" data-id="${c.id}">➕ ${t('इनका नया ऑर्डर', 'New order for her')}</button>` +
-    Object.entries(c.meas || {}).map(([k, m]) => `<section class="box"><h3>${G[k].i} ${gName(k)} <small>${niceDate(m.date)}</small></h3><dl>${G[k].f.split(' ').filter(f => m.vals[f]).map(f => `<div><dt>${tr(FIELDS[f])}</dt><dd>${esc(m.vals[f])}</dd></div>`).join('')}</dl><p class="tags">${m.opts.map(x => `<span>${tr(OPTS[x])}</span>`).join('')}</p></section>`).join('') +
+    Object.entries(c.meas || {}).map(([k, m]) => `<section class="box"><h3>${gName(k)} <small>${niceDate(m.date)}</small></h3>${measureRows(k, m.vals)}${tags(m.opts)}</section>`).join('') +
     (mine.length ? `<h2>${t('ऑर्डर', 'Orders')}</h2><div class="cards">${mine.map(card).join('')}</div>` : '') +
     `<section class="box"><label>${t('नाम', 'Name')}<input id="cname" value="${esc(c.name)}"></label><label>${t('फ़ोन नंबर', 'Phone number')}<input id="cphone" type="tel" value="${esc(c.phone)}"></label><button class="big" data-act="save-cust">${t('नाम / नंबर सेव करें', 'Save name / number')}</button></section>
      <button class="big danger" data-act="del-cust">🗑️ ${t('ग्राहक और उनका नाप मिटाएँ', 'Delete customer and measurements')}</button>`;
@@ -373,10 +441,11 @@ function render() {
   else if (page === 'customer' && byId(id)) body = customerView(byId(id));
   else if (page === 'setup') body = settingsView();
   else body = homeView();
-  const tab = (h, i, l, on) => `<a href="#${h}" ${on ? 'aria-current="page"' : ''}><span>${i}</span>${l}</a>`;
+  const tab = (h, l, on) => `<a href="#${h}" ${on ? 'aria-current="page"' : ''}>${l}</a>`;
   $('#app').innerHTML = (window.CONFIG.DEMO ? `<p class="notice">${t('यह आज़माने के लिए नमूना है', 'This is a sample to try')}</p>` : '') + (offline ? `<button class="notice bad" data-act="reload">📵 ${t('इंटरनेट नहीं है — दोबारा कोशिश करें', 'No internet. Try again')}</button>` : '') +
     `<main class="${page === 'order' ? 'wide' : ''}">${body}</main>` +
-    (page === 'new' || page === 'edit' ? '' : `<nav class="tabs">${tab('home', '📋', t('काम', 'Work'), page === 'home' || page === 'order')}${tab('new', '➕', t('नया ऑर्डर', 'New order'))}${tab('customers', '👥', t('ग्राहक', 'Customers'), page.startsWith('customer'))}</nav>`);
+    (page === 'new' || page === 'edit' ? '' : `<nav class="tabs">${tab('home', t('काम', 'Work'), page === 'home' || page === 'order')}<a class="fab" href="#new" aria-label="${t('नया ऑर्डर', 'New order')}">${ICON.plus}</a>${tab('customers', t('ग्राहक', 'Customers'), page.startsWith('customer'))}</nav>`);
+  document.body.className = 'page-' + page;
   scrollTo(0, moved ? 0 : y);
   hydrate();
 }
@@ -413,12 +482,56 @@ const actions = {
     if (it.qty < 1) o.items = o.items.filter(x => x !== it);
     keepDraft(); render();
   },
-  nudge(b) {
-    const it = draft().order.items[b.dataset.i], f = b.dataset.f;
-    it.vals[f] = String(Math.max(0, (parseFloat(it.vals[f]) || 0) + Number(b.dataset.n)));
-    it.touched = it.edited = true;
-    $(`#m${b.dataset.i}-${f}`).value = it.vals[f];
-    keepDraft();
+  field(b) { selectField(Number(b.dataset.i), b.dataset.f); },
+  key(b) {
+    typeValue((a, whole, part) => {
+      const digits = a.fresh ? b.dataset.v : String(whole || '') + b.dataset.v;
+      const value = String(Number(digits.slice(0, 3)) + (a.fresh ? 0 : part));
+      a.fresh = false;
+      return value;
+    });
+  },
+  frac(b) {
+    typeValue((a, whole, part) => {
+      a.fresh = true;
+      return String(whole + (part === Number(b.dataset.v) ? 0 : Number(b.dataset.v)) || '');
+    });
+  },
+  erase() {
+    typeValue((a, whole, part) => {
+      a.fresh = false;
+      return String((part ? whole : Math.floor(whole / 10)) || '');
+    });
+  },
+  async 'next-field'() {
+    const d = draft(), list = allFields(d.order), a = activeField(d);
+    const next = list[list.findIndex(x => x.i === a.i && x.f === a.f) + 1];
+    if (next) return selectField(next.i, next.f);
+    await actions.step({ dataset: { n: 4 } });
+  },
+  async play(b) {
+    const audio = b.closest('.voice').querySelector('audio');
+    if (!audio.paused) return audio.pause();
+    document.querySelectorAll('audio').forEach(x => x.pause());
+    try { await audio.play(); } catch (e) {
+      console.error(e);
+      toast(t('आवाज़ नहीं चली। इंटरनेट देखकर दोबारा दबाएँ।', 'Could not play. Check the internet and try again.'), true);
+    }
+  },
+  zoom(img) {
+    if (!img.src) return;
+    const d = document.createElement('div');
+    d.className = 'overlay';
+    const big = new Image();
+    big.src = img.src; big.alt = img.alt;
+    d.append(big);
+    d.onclick = () => d.remove();
+    document.body.append(d);
+  },
+  async advance() {
+    const o = structuredClone(current()), s = stage(o);
+    o.items.forEach(i => { if (i.status === s) i.status = s + 1; });
+    await save(o); render();
   },
   opt(b) {
     const it = draft().order.items[b.dataset.i], k = b.dataset.o;
@@ -512,12 +625,35 @@ async function dropFile(key, id) {
   keepDraft(); render();
 }
 
+// Media events do not bubble, so listen while they travel down.
+for (const type of ['play', 'pause', 'ended', 'timeupdate', 'loadedmetadata']) {
+  document.addEventListener(type, e => {
+    const a = e.target, box = a.closest && a.closest('.voice');
+    if (!box) return;
+    if (type === 'loadedmetadata') { const len = box.querySelector('.len'); if (!len.textContent && isFinite(a.duration)) len.textContent = '· ' + clock(a.duration); return; }
+    if (type === 'timeupdate') {
+      const total = isFinite(a.duration) ? a.duration : parseFloat((box.querySelector('.len').textContent.match(/(\d+):(\d+)/) || [0, 0, 0]).slice(1).reduce((m, x) => m * 60 + Number(x), 0));
+      const bars = box.querySelectorAll('.wave i'), upto = total ? (a.currentTime / total) * bars.length : 0;
+      bars.forEach((x, n) => x.classList.toggle('played', n < upto));
+      return;
+    }
+    box.querySelector('.play').innerHTML = a.paused ? ICON.play : ICON.pause;
+  }, true);
+}
+document.addEventListener('keydown', e => {
+  if (!$('.keypad') || e.target.closest('input, textarea') || e.ctrlKey || e.metaKey) return;
+  const b = /^\d$/.test(e.key) ? $(`.keypad [data-act="key"][data-v="${e.key}"]`)
+    : e.key === 'Backspace' ? $('.keypad [data-act="erase"]')
+    : e.key === 'Enter' && (e.target === document.body || e.target.closest('.keypad, .mrow')) ? $('.keypad .next') : null;
+  if (b) { e.preventDefault(); b.click(); }
+});
+
 let busy = false;
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-act]');
   if (!b || busy) return;
   // Steppers may be tapped quickly; everything else runs one at a time.
-  const quick = ['nudge', 'opt', 'qty'].includes(b.dataset.act);
+  const quick = ['key', 'frac', 'erase', 'field', 'opt', 'qty'].includes(b.dataset.act);
   if (!quick) busy = true;
   try { await actions[b.dataset.act](b); } catch (err) { failed(err); }
   if (!quick) busy = false;

@@ -1,6 +1,8 @@
 {
   "name": "silai-register",
   "compatibility_date": "2026-12-01",
+  // Keep the public <name>.<account>.workers.dev address switched on.
+  "workers_dev": true,
   // Publish only the website folder, served at the root address.
   "assets": { "directory": "./darzi" }
 }
