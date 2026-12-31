@@ -2,7 +2,7 @@
 *{box-sizing:border-box}
 body{margin:0;background:var(--card);color:var(--ink);font:16px/1.45 "Mukta",system-ui,"Noto Sans Devanagari",sans-serif;-webkit-tap-highlight-color:transparent}
 main{max-width:560px;margin:0 auto;padding:0 18px calc(110px + env(safe-area-inset-bottom));min-height:100vh}
-body.page-home,body.page-,body.page-customers,body.page-customer{background:var(--bg)}
+body.page-home,body.page-,body.page-customers,body.page-customer,body.page-naap{background:var(--bg)}
 h1{font-size:26px;line-height:1.25;margin:0;overflow-wrap:anywhere}h2{font-size:15px;color:var(--soft);margin:22px 0 8px}
 h3{font-size:16px;margin:18px 0 8px}h3 small{font-weight:400;color:var(--soft);font-size:13px}
 p{margin:6px 0}
@@ -148,3 +148,17 @@ body:has(.keypad) #toast{bottom:300px}
   .cta{position:sticky;padding-left:0;padding-right:0}
   .keypad{left:130px;padding-left:max(12px,calc((100vw - 670px)/2));padding-right:max(12px,calc((100vw - 670px)/2))}
 }
+
+/* measurement section */
+.person{background:var(--card);border-radius:18px;padding:0 12px}
+.person[open]{padding-bottom:4px}
+.person summary{display:flex;align-items:center;gap:10px;min-height:68px;padding:8px 0;cursor:pointer;list-style:none}
+.person summary::-webkit-details-marker{display:none}
+.person summary::after{content:"▾";margin-left:auto;color:var(--soft);font-size:20px}
+.person[open] summary::after{content:"▴"}
+.person .big{background:var(--soft-bg)}
+.rowbtns{display:flex;justify-content:flex-end;gap:8px;margin-top:10px}
+.pill.danger{color:var(--red)}
+.types{margin:8px 0 12px}
+body:has(main input:focus) .keypad{display:none}
+@media(max-width:999px){.tabs a.wide{flex:2}}

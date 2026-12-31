@@ -4,7 +4,7 @@ try { lang = localStorage.getItem('lang') || 'hi'; } catch (e) {}
 const t = (hi, en) => (lang === 'en' ? en : hi);
 
 const FIELDS = {
-  len: ['लंबाई', 'Length'], ubust: ['ऊपरी छाती', 'Upper bust'], bust: ['छाती', 'Bust'], lbust: ['नीचे की छाती', 'Below bust'],
+  len: ['लंबाई', 'Length'], ubust: ['ऊपरी छाती', 'Upper bust'], bust: ['छाती', 'Bust'], lbust: ['कमर', 'Waist'],
   waist: ['कमर', 'Waist'], hip: ['हिप (सीट)', 'Hip'], shoulder: ['तीरा (कंधा)', 'Shoulder'], sleeve: ['बाज़ू लंबाई', 'Sleeve length'],
   sround: ['बाज़ू मोहरी', 'Sleeve round'], armhole: ['मुड्ढा (आर्महोल)', 'Armhole'], fneck: ['आगे का गला', 'Front neck'],
   bneck: ['पीछे का गला', 'Back neck'], nwidth: ['गला चौड़ाई', 'Neck width'], apex: ['टक पॉइंट', 'Bust point'],
@@ -51,7 +51,9 @@ const customers = () => recs.filter(r => r.kind === 'c').sort((a, b) => a.name.l
 const byId = id => recs.find(r => r.id === id);
 const route = () => location.hash.slice(1) || 'home';
 const go = h => { if (route() === h) render(); else location.hash = h; };
-const draft = () => (route() === 'new' ? newDraft : editDraft);
+let measDraft = null, openPerson = null, measSearch = '';
+const isMeasForm = () => route().split('-')[0] === 'naapform';
+const draft = () => (route() === 'new' ? newDraft : isMeasForm() ? measDraft : editDraft);
 
 /* ---------- messages ---------- */
 let toastTimer;
@@ -408,6 +410,55 @@ function customerView(c) {
      <button class="big danger" data-act="del-cust">🗑️ ${t('ग्राहक और उनका नाप मिटाएँ', 'Delete customer and measurements')}</button>`;
 }
 
+/* ---------- measurement section: saved sizes, with or without an order ---------- */
+const hasMeas = c => Object.keys(c.meas || {}).length > 0;
+function measPeople() {
+  const q = measSearch.toLowerCase();
+  return customers().filter(c => hasMeas(c) && (c.name + ' ' + c.phone).toLowerCase().includes(q)).map(c => `<details class="person" data-id="${c.id}" ${openPerson === c.id ? 'open' : ''}>
+    <summary><span class="who"><strong>${esc(c.name)}</strong><span>${esc(c.phone)}${c.phone ? ' · ' : ''}${Object.keys(c.meas).map(gName).join(', ')}</span></span></summary>
+    ${Object.entries(c.meas).map(([k, m]) => `<section class="box"><h3>${G[k].i} ${gName(k)} <small>${niceDate(m.date)}</small></h3>${measureRows(k, m.vals)}${tags(m.opts)}
+      <div class="rowbtns"><a class="pill" href="#naapform-${c.id}-${k}">${t('बदलें', 'Edit')}</a><button class="pill danger" data-act="naap-del" data-id="${c.id}" data-g="${k}">${t('मिटाएँ', 'Delete')}</button></div></section>`).join('')}
+    <a class="big" href="#naapform-${c.id}">+ ${t('दूसरे कपड़े का नाप', 'Add another garment')}</a></details>`).join('');
+}
+const measListView = () => head(t('नाप', 'Measurements')) +
+  `<a class="big primary" href="#naapform">+ ${t('नया नाप लिखें', 'Save new measurements')}</a>` +
+  (customers().some(hasMeas)
+    ? `<label>${t('नाम या नंबर', 'Name or number')}<input id="nsearch" value="${esc(measSearch)}"></label><div class="cards" id="people">${measPeople()}</div>`
+    : `<p class="empty">${t('अभी कोई नाप सेव नहीं है।', 'No measurements saved yet.')}</p>`);
+
+const sizedTypes = () => Object.keys(G).filter(k => G[k].f);
+function measItem(d, type) {
+  return (d.all[type] = d.all[type] || { type, qty: 1, vals: {}, opts: [], status: 0 });
+}
+// id is "" for a new person, "<customer>" to add a garment, "<customer>-<garment>" to edit one.
+function startMeas(key, id) {
+  const [cid, type] = id.split('-'), c = byId(cid);
+  if (measDraft && measDraft.key === key) return;
+  measDraft = { key, known: !!c, step: 3, blobs: {}, removed: [], all: {}, order: { cid: c ? c.id : null, name: c ? c.name : '', phone: c ? c.phone : '', items: [] } };
+  // Only "Edit" arrives with a garment. Otherwise the user chooses one.
+  if (G[type]) measDraft.order.items = [measItem(measDraft, type)];
+}
+// Copies saved values into the form, and the new values into the screen.
+function refreshRows(d) {
+  prefill(d);
+  const it = d.order.items[0];
+  if (!it) return;
+  document.querySelectorAll('.mrow').forEach(b => (b.querySelector('b').textContent = showVal(it.vals[b.dataset.f])));
+  document.querySelectorAll('[data-act="opt"]').forEach(b => b.setAttribute('aria-pressed', it.opts.includes(b.dataset.o)));
+}
+function measFormView() {
+  const d = measDraft, o = d.order;
+  prefill(d);
+  const type = o.items[0] && o.items[0].type;
+  return head(type ? measureTitle(d) : t('नया नाप', 'New measurements'), true, d.known ? esc(o.name) : '') +
+    (d.known ? '' : `<label>${t('नाम', 'Name')}<input id="name" data-k="name" autocomplete="off" value="${esc(o.name)}"></label>
+      <label>${t('फ़ोन नंबर', 'Phone number')}<input id="phone" data-k="phone" type="tel" inputmode="tel" autocomplete="off" value="${esc(o.phone)}"></label>
+      <div id="matches">${matches(o)}</div>`) +
+    `<div class="chips types">${sizedTypes().map(k => `<button data-act="naap-type" data-g="${k}" aria-pressed="${k === type}">${gName(k)}</button>`).join('')}</div>` +
+    (type ? stepView(d) + `<button class="big save" data-act="naap-save">${t('नाप सेव करें', 'Save measurements')}</button>` + keypad()
+      : `<p class="empty">${t('ऊपर से कपड़ा चुनें', 'Choose a garment above')}</p>`);
+}
+
 function settingsView() {
   return head(t('सेटिंग', 'Settings'), true) +
     `<p class="lab">भाषा / Language</p><div class="chips"><button data-act="lang" data-l="hi" aria-pressed="${lang === 'hi'}">हिंदी</button><button data-act="lang" data-l="en" aria-pressed="${lang === 'en'}">English</button></div>
@@ -437,14 +488,16 @@ function render() {
     body = wizardView();
   } else if (page === 'order' && byId(id)) {
     body = innerWidth >= 1000 ? `<div class="split"><div>${orderList()}</div><div>${orderView(byId(id))}</div></div>` : orderView(byId(id));
-  } else if (page === 'customers') body = customersView();
+  } else if (page === 'naap') body = measListView();
+  else if (page === 'naapform') { startMeas(r, id || ''); body = measFormView(); }
+  else if (page === 'customers') body = customersView();
   else if (page === 'customer' && byId(id)) body = customerView(byId(id));
   else if (page === 'setup') body = settingsView();
   else body = homeView();
-  const tab = (h, l, on) => `<a href="#${h}" ${on ? 'aria-current="page"' : ''}>${l}</a>`;
+  const tab = (h, l, on, cls = '') => `<a href="#${h}" class="${cls}" ${on ? 'aria-current="page"' : ''}>${l}</a>`;
   $('#app').innerHTML = (window.CONFIG.DEMO ? `<p class="notice">${t('यह आज़माने के लिए नमूना है', 'This is a sample to try')}</p>` : '') + (offline ? `<button class="notice bad" data-act="reload">📵 ${t('इंटरनेट नहीं है — दोबारा कोशिश करें', 'No internet. Try again')}</button>` : '') +
     `<main class="${page === 'order' ? 'wide' : ''}">${body}</main>` +
-    (page === 'new' || page === 'edit' ? '' : `<nav class="tabs">${tab('home', t('काम', 'Work'), page === 'home' || page === 'order')}<a class="fab" href="#new" aria-label="${t('नया ऑर्डर', 'New order')}">${ICON.plus}</a>${tab('customers', t('ग्राहक', 'Customers'), page.startsWith('customer'))}</nav>`);
+    (['new', 'edit', 'naapform'].includes(page) ? '' : `<nav class="tabs">${tab('home', t('काम', 'Work'), page === 'home' || page === 'order')}${tab('naap', t('नाप', 'Sizes'), page === 'naap')}<a class="fab" href="#new" aria-label="${t('नया ऑर्डर', 'New order')}">${ICON.plus}</a>${tab('customers', t('ग्राहक', 'Customers'), page.startsWith('customer'), 'wide')}</nav>`);
   document.body.className = 'page-' + page;
   scrollTo(0, moved ? 0 : y);
   hydrate();
@@ -459,6 +512,33 @@ function stepProblem(d, n) {
 }
 const current = () => byId(route().split(/-(.*)/)[1]);
 const actions = {
+  'naap-type'(b) {
+    const d = measDraft;
+    d.order.items = [measItem(d, b.dataset.g)];
+    d.field = null;
+    render();
+  },
+  async 'naap-save'() {
+    const d = measDraft, o = d.order, name = o.name.trim();
+    if (!name) return toast(t('नाम लिखें', 'Enter a name'), true);
+    prefill(d);
+    const changed = Object.values(d.all).filter(it => it.touched && (Object.values(it.vals).some(Boolean) || it.opts.length));
+    if (!changed.length && !d.known) return toast(t('कम से कम एक नाप लिखें', 'Enter at least one measurement'), true);
+    const found = byId(o.cid) || customers().find(x => tel(x.phone) === tel(o.phone) && x.name.trim().toLowerCase() === name.toLowerCase());
+    const c = found ? { ...found, meas: { ...found.meas } } : { id: uid(), kind: 'c', meas: {}, name, phone: o.phone.trim() };
+    for (const it of changed) c.meas[it.type] = { vals: { ...it.vals }, opts: [...it.opts], date: ymd(new Date()) };
+    if (changed.length) await save(c);
+    measDraft = null; openPerson = c.id; measSearch = '';
+    location.replace('#naap');
+    if (changed.length) toast(t('नाप सेव हो गया', 'Measurements saved'));
+  },
+  async 'naap-del'(b) {
+    const found = byId(b.dataset.id), k = b.dataset.g;
+    if (!(await ask(t(`${found.name} का ${gName(k)} नाप मिटा दें?`, `Delete ${found.name}'s ${gName(k)} measurements?`), t('हाँ, मिटाएँ', 'Yes, delete'), true))) return;
+    const c = { ...found, meas: { ...found.meas } };
+    delete c.meas[k];
+    await save(c); render(); toast(t('मिट गया', 'Deleted'));
+  },
   back: () => (history.length > 1 ? history.back() : go('home')),
   reload: async () => { await refresh(); render(); },
   async step(b) {
@@ -507,6 +587,7 @@ const actions = {
     const d = draft(), list = allFields(d.order), a = activeField(d);
     const next = list[list.findIndex(x => x.i === a.i && x.f === a.f) + 1];
     if (next) return selectField(next.i, next.f);
+    if (isMeasForm()) return $('.save').scrollIntoView({ block: 'center' });
     await actions.step({ dataset: { n: 4 } });
   },
   async play(b) {
@@ -625,6 +706,11 @@ async function dropFile(key, id) {
   keepDraft(); render();
 }
 
+document.addEventListener('toggle', e => {
+  const d = e.target;
+  if (!d.classList.contains('person')) return;
+  if (d.open) openPerson = d.dataset.id; else if (openPerson === d.dataset.id) openPerson = null;
+}, true);
 // Media events do not bubble, so listen while they travel down.
 for (const type of ['play', 'pause', 'ended', 'timeupdate', 'loadedmetadata']) {
   document.addEventListener(type, e => {
@@ -661,6 +747,7 @@ document.addEventListener('click', async e => {
 document.addEventListener('input', e => {
   const el = e.target, d = draft();
   if (el.id === 'search') { search = el.value; $('#custs').innerHTML = custRows(); }
+  if (el.id === 'nsearch') { measSearch = el.value; $('#people').innerHTML = measPeople(); }
   if (!d || el.type === 'file') return;
   if (el.dataset.f) {
     const it = d.order.items[el.dataset.i];
@@ -669,7 +756,7 @@ document.addEventListener('input', e => {
     d.order[el.dataset.k] = el.value;
     if (el.dataset.k === 'name' || el.dataset.k === 'phone') {
       const c = byId(d.order.cid);
-      if (c && (tel(c.phone) !== tel(d.order.phone) || c.name !== d.order.name)) { d.order.cid = null; const f = $('.found'); if (f) f.remove(); }
+      if (c && (tel(c.phone) !== tel(d.order.phone) || c.name !== d.order.name)) { d.order.cid = null; const f = $('.found'); if (f) f.remove(); if (isMeasForm()) refreshRows(d); }
       $('#matches').innerHTML = matches(d.order);
     }
     keepDraft();
@@ -709,12 +796,12 @@ document.addEventListener('submit', async e => {
     toast(t('लॉग इन नहीं हुआ। ईमेल, पासवर्ड और इंटरनेट देखें।', 'Login failed. Check email, password and internet.'), true);
   }
 });
-addEventListener('hashchange', async () => { await stopRec(); if (!route().startsWith('edit-')) editDraft = null; if (ready) { keepDraft(); render(); } });
+addEventListener('hashchange', async () => { await stopRec(); if (!route().startsWith('edit-')) editDraft = null; if (!isMeasForm()) measDraft = null; if (ready) { keepDraft(); render(); } });
 addEventListener('online', () => { if (Store.startedOffline) location.reload(); });
 addEventListener('beforeinstallprompt', e => { e.preventDefault(); installEvent = e; });
 document.addEventListener('visibilitychange', async () => {
   // Picks up changes made on the other device and deletes expired orders.
-  if (document.hidden || !ready || /^(new|edit)/.test(route())) return;
+  if (document.hidden || !ready || /^(new|edit|naapform)/.test(route())) return;
   await refresh(); render();
 });
 
